@@ -16,7 +16,13 @@ jobs:
     # Keep the Lovable companion mirror quiet (same guard as dbt-run.yml).
     if: github.repository == 'Fakhravar1/claim-my-train'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 30, not 20: on 2026-12-08 a transient Ubuntu APT-mirror stall made
+    # `playwright install --with-deps` take 19m50s (normally ~21 s), which ate
+    # the whole 20-min budget. The job was cancelled 18 s into the unit tests,
+    # "Run canary" was SKIPPED, no heartbeat was POSTed, and the
+    # claim_canary_ran freshness check breached ~36 h later. The canary itself
+    # needs only ~70 s, so give the install room rather than starving it.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -26,6 +32,14 @@ jobs:
 
       - name: Install deps
         working-directory: claim-worker
+        # Bounded so a hung mirror FAILS here instead of silently burning the
+        # job's whole budget. A job-level timeout is reported by GitHub as
+        # conclusion `cancelled`, which notify-claude-on-failure does NOT
+        # listen for (it triggers on failure/timed_out only) — that is why the
+        # 2026-12-08 miss went unnoticed until the Supabase heartbeat breached.
+        # A step-level timeout fails the step => run concludes `failure` => the
+        # investigator is pinged the same day.
+        timeout-minutes: 12
         run: |
           pip install playwright
           playwright install --with-deps chromium
